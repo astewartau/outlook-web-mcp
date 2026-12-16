@@ -90,7 +90,7 @@ claude mcp add -s user outlook-web \
 | `OUTLOOK_ENABLE_SEND` | off | Allow tools that email other people: sending drafts, invitation responses, invitations, cancellations |
 | `OUTLOOK_DOWNLOAD_DIR` | `~/Downloads/outlook-attachments` | Where attachments are downloaded |
 
-`skills/outlook-email/SKILL.md` is a Claude Code skill with working rules (triage, drafting, when sending is allowed). Copy it to `~/.claude/skills/outlook-email/`.
+`skills/outlook-email/SKILL.md` is a Claude Code skill with working rules (triage, drafting, when sending is allowed). Link it into place, so `git pull` updates it: `ln -s ~/code/outlook-web-mcp/skills/outlook-email ~/.claude/skills/outlook-email` (with the path of your clone).
 
 Test a tool without an MCP client: `node scripts/call.mjs outlook_folders '{}'`.
 

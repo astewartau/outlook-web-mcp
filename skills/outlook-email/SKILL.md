@@ -1,6 +1,6 @@
 ---
 name: outlook-email
-description: Working rules for the outlook-web MCP tools (Outlook on the web through a signed-in browser). Use when reading, triaging, drafting, replying to or sending work email, or checking the work calendar, and signing back in (Okta or Microsoft MFA) when the Outlook session expires.
+description: Use before any outlook-web tool call: reading, triaging, drafting, replying to or sending work email, checking the calendar, or signing back in when Outlook expires.
 ---
 
 # Outlook email through outlook-web-mcp
