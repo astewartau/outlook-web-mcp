@@ -1099,6 +1099,9 @@ server.registerTool('outlook_event_respond', {
     const dlg = await openEvent(cp, date, title);
     const word = RESPONSE[response];
     const { current, menuBtn } = await rsvpState(dlg);
+    // Outlook holds the response back for about 5 s after Confirm (or the button) before it sends
+    // RespondToCalendarEvent; closing the tab before then drops it, so wait for that request.
+    const sent = cp.waitForResponse(r => /[?&]action=RespondToCalendarEvent\b/.test(r.url()), { timeout: 30000 }).catch(() => null);
     const option = async name => {                  // a response option: its own button, or in a menu
       // (not a menu button: "Show as" also reads "Tentative")
       const direct = dlg.getByRole('button', { name, exact: true }).and(dlg.locator(':not([aria-haspopup])')).filter({ visible: true }).first();
@@ -1122,7 +1125,18 @@ server.registerTool('outlook_event_respond', {
     await cp.waitForTimeout(3000);
     const ask = cp.locator('[role=alertdialog], [role=dialog][aria-modal=true]').filter({ hasNotText: title }).filter({ visible: true });
     if (await ask.count()) { const msg = (await ask.first().innerText()).replace(/\s+/g, ' ').slice(0, 300); await clearOverlays(cp); throw new Error(`Outlook asked something and it was cancelled: "${msg}". Check the event with outlook_event.`); }
-    return `Responded: ${word}${note ? ' (with note)' : ''}.`;
+    const res = await sent;
+    if (!res) throw new Error(`Outlook did not send the response within 30 s. Check the event with outlook_event.`);
+    if (!res.ok()) throw new Error(`Outlook rejected the response (HTTP ${res.status()}). Check the event with outlook_event.`);
+    // Read the response back: a declined meeting leaves the calendar, any other shows its response.
+    await cp.waitForTimeout(2000);
+    const after = await calendarTab();
+    try {
+      const now = await openEvent(after, date, title).then(d => rsvpState(d).then(s => s.current), e => { if (/^No event matching/.test(e.message)) return 'gone'; throw e; });
+      if (now !== response && !(response === 'decline' && now === 'gone'))
+        throw new Error(`Outlook sent the response, but the event now shows ${now ?? 'no response'}. Check it with outlook_event.`);
+    } finally { await after.close().catch(() => {}); }
+    return `Responded: ${word}${note ? ' (with note)' : ''}; the event ${response === 'decline' ? 'is declined' : 'shows it'}.`;
   } finally { await cp.close().catch(() => {}); }
 }));
 
