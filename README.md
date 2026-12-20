@@ -99,7 +99,7 @@ Test a tool without an MCP client: `node scripts/call.mjs outlook_folders '{}'`.
 - It depends on Outlook's page structure (ARIA roles and labels). When Microsoft changes the page, selectors may need updating. It was built against the new Outlook on the web in English (late 2026).
 - One tab and one action at a time; reading a long folder takes seconds, not milliseconds.
 - Events are same-day (no multi-day or recurring events yet). The calendar ignores dates in its URL, so the tools page through the mini calendar.
-- `outlook_event_respond` with a note goes through Outlook's "RSVP with note" dialog.
+- `outlook_event_respond` with a note goes through Outlook's "RSVP with note" dialog. Outlook sends a response about 5 s after it is chosen; the tool waits for it, then re-opens the event and fails if the response isn't there (a declined meeting leaves the calendar). On a recurring event it answers the one occurrence on that date.
 - If the site ever publishes [WebMCP](https://github.com/webmachinelearning/webmcp) tools, those would be the better route.
 
 ## Licence
