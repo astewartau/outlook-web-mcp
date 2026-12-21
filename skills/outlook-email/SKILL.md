@@ -37,6 +37,10 @@ description: Use before any outlook-web tool call: reading, triaging, drafting, 
 - `outlook_event_create` without attendees just adds it to the calendar. With attendees it sends invitations, so confirm the title, time, location, Teams and invite list with the user first. Set `teams: true` for online meetings.
 - `outlook_event_delete` on a meeting the user organised sends a cancellation: ask first.
 
+## Automatic replies
+
+- `outlook_auto_reply` with `action: "read"` shows the current state. Set (`action: "set"`, `message`, optional `start`/`end` as `YYYY-MM-DD HH:MM`) or turn off (`action: "off"`) only when the user asked, with their wording and dates. Give an end date so the replies stop by themselves.
+
 ## Signing in
 
 Outlook sessions expire every so often. An expired page still looks normal apart from a red "You need to sign in. Your session has expired" bar, and nothing on it works.

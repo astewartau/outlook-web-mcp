@@ -1224,6 +1224,119 @@ server.registerTool('outlook_event_delete', {
   } finally { await cp.close().catch(() => {}); }
 }));
 
+// ---- Automatic replies (Settings > Account > Automatic replies), in a second tab like the calendar.
+
+// The settings panel. Pop-ups (date pickers) are dialogs too, so it is found by its switch.
+async function autoReplyPanel(sp) {
+  await sp.goto(`${BASE}/mail/options/accounts-category/automaticReplies-subcategory`);
+  await sp.waitForTimeout(1000); await ensureCalendar(sp);
+  const tab = sp.locator('button[role=tab][value=automaticReply]');
+  await tab.waitFor({ timeout: 30000 }); await sp.waitForTimeout(1500); await clearOverlays(sp);
+  await tab.click();
+  // its dialog wrapper reports as hidden; wait for the switch instead
+  const dlg = sp.locator('[role=dialog]').filter({ has: sp.getByRole('switch', { name: 'Automatic replies' }) }).first();
+  await dlg.getByRole('switch', { name: 'Automatic replies' }).waitFor({ timeout: 15000 }); await sp.waitForTimeout(1500);
+  return dlg;
+}
+
+// What the panel shows. The messages and the calendar options only appear while replies are on
+// (calendar options: while a time period is set). The first editor is for people in the organisation.
+async function autoReplyState(dlg) {
+  const box = name => dlg.getByRole('checkbox', { name, exact: true });
+  const checked = async l => (await l.isVisible().catch(() => false)) ? l.isChecked() : null;
+  const s = { on: await dlg.getByRole('switch', { name: 'Automatic replies' }).isChecked() };
+  if (!s.on) return s;
+  s.scheduled = await box('Send replies only during a time period').isChecked();
+  if (s.scheduled) {
+    const v = name => dlg.getByRole('combobox', { name }).inputValue();
+    s.start = `${await v('Select start date')} ${await v('Select start time')}`;
+    s.end = `${await v('Select end date')} ${await v('Select end time')}`;
+    s.block_calendar = await checked(box('Block my calendar'));
+    s.decline_new_invitations = await checked(box('Automatically decline new invitations'));
+    s.decline_and_cancel_meetings = await checked(box('Decline and cancel my meetings'));
+  }
+  const eds = dlg.getByRole('textbox', { name: 'Add a message here' });
+  s.message = (await eds.first().innerText()).trim();
+  s.external = await box('Send replies outside your organization').isChecked();
+  if (s.external) {
+    s.contacts_only = await box('Send replies only to contacts').isChecked();
+    s.external_message = (await eds.nth(1).innerText()).trim();
+  }
+  return s;
+}
+
+// Replace an editor's text. Ctrl+A does not always select within the second editor, so select its contents directly.
+async function setEditor(sp, ed, value) {
+  await ed.click();
+  await ed.evaluate(e => { const r = document.createRange(); r.selectNodeContents(e); const s = getSelection(); s.removeAllRanges(); s.addRange(r); });
+  await sp.waitForTimeout(200); await sp.keyboard.press('Delete'); await sp.waitForTimeout(300);
+  for (const [i, line] of value.split('\n').entries()) {
+    if (i) await sp.keyboard.press('Enter');
+    if (line) await sp.keyboard.insertText(line);
+  }
+  await sp.waitForTimeout(300);
+  const squash = t => t.replace(/[\s\u200b]+/g, ' ').trim();
+  if (squash(await ed.innerText()) !== squash(value)) throw new Error(`A message box reads "${(await ed.innerText()).slice(0, 200)}" after typing; nothing was saved.`);
+}
+
+server.registerTool('outlook_auto_reply', {
+  description: 'Read or set automatic replies (out of office). action "read" shows the current state; "set" turns them on with `message` (people in the organisation) and, unless external is false, `external_message` (default: the same) for outside senders, optionally only between start and end ("YYYY-MM-DD HH:MM", the mailbox time zone), after which Outlook stops them by itself; "off" turns them off. Setting leaves the calendar options (block calendar, decline invitations, cancel meetings) unticked. Saved settings are read back and checked. Only when the user asked for this auto-reply.',
+  inputSchema: {
+    action: z.enum(['read', 'set', 'off']).default('read'),
+    message: z.string().optional(), external: z.boolean().default(true), external_message: z.string().optional(),
+    contacts_only: z.boolean().default(false), start: z.string().optional(), end: z.string().optional(),
+  },
+}, tool(async ({ action, message, external, external_message, contacts_only, start, end }) => {
+  const when = /^\d{4}-\d\d-\d\d \d\d:\d\d$/;
+  if (action === 'set') {
+    if (!message) throw new Error('Give the message.');
+    if (!start !== !end) throw new Error('Give both start and end, or neither.');
+    if (start && !(when.test(start) && when.test(end))) throw new Error('start and end are "YYYY-MM-DD HH:MM".');
+  }
+  const read = async () => { const sp = await calendarTab(); try { return await autoReplyState(await autoReplyPanel(sp)); } finally { await sp.close().catch(() => {}); } };
+  if (action === 'read') return await read();
+  const want = action === 'off' ? { on: false } : {
+    on: true, scheduled: !!start, ...(start && { start, end, block_calendar: false, decline_new_invitations: false, decline_and_cancel_meetings: false }),
+    message, external, ...(external && { contacts_only, external_message: external_message ?? message }),
+  };
+  const sp = await calendarTab();
+  try {
+    const dlg = await autoReplyPanel(sp);
+    const box = name => dlg.getByRole('checkbox', { name, exact: true });
+    const tick = async (name, on) => { await box(name).setChecked(on); await sp.waitForTimeout(500); };
+    await dlg.getByRole('switch', { name: 'Automatic replies' }).setChecked(want.on); await sp.waitForTimeout(1000);
+    if (want.on) {
+      await tick('Send replies only during a time period', want.scheduled);
+      if (want.scheduled) {
+        // typed into each field; Enter closes its picker
+        const field = async (name, v) => { const f = dlg.getByRole('combobox', { name }); await f.click(); await f.fill(v); await sp.keyboard.press('Enter'); await sp.waitForTimeout(600); };
+        const [sd, st] = start.split(' '), [ed, et] = end.split(' ');
+        await field('Select start date', sd); await field('Select start time', st);
+        await field('Select end date', ed); await field('Select end time', et);
+        // Outlook ticks "Automatically decline new invitations" by itself when a period is set
+        for (const n of ['Block my calendar', 'Automatically decline new invitations', 'Decline and cancel my meetings']) await tick(n, false);
+      }
+      const eds = dlg.getByRole('textbox', { name: 'Add a message here' });
+      await setEditor(sp, eds.first(), message);
+      await tick('Send replies outside your organization', external);
+      if (external) {
+        await tick('Send replies only to contacts', contacts_only);
+        await setEditor(sp, eds.nth(1), want.external_message);
+      }
+    }
+    await dlg.getByRole('button', { name: 'Save', exact: true }).click();
+    await sp.waitForTimeout(3000);
+    const ask = sp.locator('[role=alertdialog], [role=dialog][aria-modal=true]').filter({ visible: true }).filter({ hasNot: sp.getByRole('switch', { name: 'Automatic replies' }) });
+    if (await ask.count()) { const msg = (await ask.first().innerText()).replace(/\s+/g, ' ').slice(0, 300); await clearOverlays(sp); throw new Error(`Outlook asked something and it was cancelled: "${msg}". Nothing may have been saved; check with action "read".`); }
+  } finally { await sp.close().catch(() => {}); }
+  // Read back from a fresh panel; every field asked for must match.
+  const got = await read();
+  const squash = t => typeof t === 'string' ? t.replace(/[\s\u200b]+/g, ' ').trim() : t;
+  const wrong = Object.keys(want).filter(k => squash(got[k]) !== squash(want[k]));
+  if (wrong.length) throw new Error(`Saved, but Outlook now shows different ${wrong.join(', ')}: ${JSON.stringify(got)}`);
+  return { saved: true, ...got };
+}));
+
 server.registerTool('browser_screenshot', {
   description: 'Screenshot the Outlook tab, to see what state it is in.',
   inputSchema: {},
