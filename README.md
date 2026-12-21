@@ -46,6 +46,7 @@ It also works with an ordinary desktop Chrome started with `--remote-debugging-p
 | `outlook_event_respond` | Accept, tentative or decline an invitation, optionally with a note. **Needs `OUTLOOK_ENABLE_SEND=1`** (it emails the organiser) |
 | `outlook_event_create` | New event: title, date, times or all day, location, Teams meeting, description; attendees get invitations (**needs `OUTLOOK_ENABLE_SEND=1`**) |
 | `outlook_event_delete` | Delete an event; for a meeting you organised, sends the cancellation (**needs `OUTLOOK_ENABLE_SEND=1`**) |
+| `outlook_auto_reply` | Read, set or turn off automatic replies: messages for inside and outside the organisation, an optional start and end; read back after saving |
 | `browser_screenshot` | What the Outlook tab looks like right now |
 
 Drafting and sending are separate on purpose: the assistant writes a draft, you read it (in Outlook or through `outlook_read_draft`), and only then is it sent. Everything else that emails other people (invitation responses, invitations, cancellations) is behind the same `OUTLOOK_ENABLE_SEND` switch.
