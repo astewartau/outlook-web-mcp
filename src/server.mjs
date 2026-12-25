@@ -614,13 +614,14 @@ server.registerTool('outlook_status', { description: 'Whether the browser is sig
   tool(async () => { const p = await page(); return { signed_in: await signedIn(p), url: p.url().slice(0, 120), title: await p.title(), send_enabled: SEND_ENABLED }; }));
 
 server.registerTool('outlook_login', {
-  description: 'Sign in again after the session expires, using the password saved in the browser (Chrome autofill; the password is never read). Handles the Microsoft account picker and Okta or Microsoft number-matching MFA: returns the number for the user to approve in their authenticator app. Call again with wait_seconds to wait for approval.',
+  description: 'Sign in again after the session expires, using the password saved in the browser (Chrome autofill; the password is never read). Handles the Microsoft account picker and Okta or Microsoft number-matching MFA: returns the number for the user to approve in their authenticator app. Call again with wait_seconds to wait for approval; that never sends a new push, and if time runs out it returns the number still on the page.',
   inputSchema: { wait_seconds: z.number().int().min(0).max(180).default(0) },
 }, tool(async ({ wait_seconds }) => {
   const p = await page();
   if (await signedIn(p)) return 'Already signed in.';
   if (!/login\.microsoftonline|login\.live|okta/i.test(p.url())) { await p.goto(BASE + '/mail/'); await p.waitForTimeout(5000); }
-  const deadline = Date.now() + Math.max(wait_seconds, 25) * 1000;
+  const deadline = Date.now() + Math.max(wait_seconds, 45) * 1000;
+  let shown = null;   // the MFA number on the page, once there is one
   while (Date.now() < deadline) {
     if (await signedIn(p)) return 'Signed in.';
     // Account picker: take OUTLOOK_ACCOUNT, or the only account listed (the picker may show the
@@ -636,9 +637,13 @@ server.registerTool('outlook_login', {
     const num = body.match(/(?:tap|select|enter|number)[^\n]{0,80}?\b(\d{2,3})\b/i) || body.match(/\n\s*(\d{2,3})\s*\n/);
     // (Okta can be on the organisation's own domain, e.g. signin.uq.edu.au, so don't rely on the URL.)
     if (num && !/outlook\./i.test(p.url()) && /verify|approve|authenticator|okta/i.test(body)) {
-      if (!wait_seconds) return `Approval requested: the user should tap or enter ${num[1]} in their authenticator app. Then call outlook_login with wait_seconds=60.`;
+      shown = num[1];
+      if (!wait_seconds) return `Approval requested: the user should tap or enter ${shown} in their authenticator app. Then call outlook_login with wait_seconds=90.`;
       await p.waitForTimeout(3000); continue;
     }
+    // A push has gone out but its number isn't on the page yet: wait for it. Clicking anything here
+    // (the page's "resend the push notification" link) would send a new push with a new number.
+    if (/push notification sent|we sent a push|sent a notification/i.test(body)) { await p.waitForTimeout(2000); continue; }
     // Okta may default to typing a code from Okta Verify: switch to a push (number matching) instead.
     const codeBox = p.locator('input[name="credentials.totp"], input[name="credentials.passcode"], input[name=passcode]').filter({ visible: true }).first();
     if (await codeBox.count() && /Enter a code/i.test(body)) {
@@ -648,7 +653,7 @@ server.registerTool('outlook_login', {
     }
     const pushOption = p.getByRole('link', { name: /^Select Get a push notification/i }).or(p.getByRole('button', { name: /^Select Get a push notification/i })).first();
     if (await pushOption.isVisible().catch(() => false)) { await pushOption.click(); await p.waitForTimeout(3000); continue; }
-    const push = p.getByRole('link', { name: /push notification|okta verify/i }).or(p.getByRole('button', { name: /send push|push notification/i })).first();
+    const push = p.getByRole('link', { name: /push notification|okta verify/i }).or(p.getByRole('button', { name: /send push|push notification/i })).filter({ hasNotText: /resend/i }).first();
     if (await push.isVisible().catch(() => false)) { await push.click(); await p.waitForTimeout(3000); continue; }
     const pw = p.locator('input[type=password]').first();
     if (await pw.isVisible().catch(() => false)) {
@@ -668,6 +673,9 @@ server.registerTool('outlook_login', {
     if (await next.isVisible().catch(() => false)) { await next.click(); await p.waitForTimeout(3000); continue; }
     await p.waitForTimeout(2000);
   }
+  if (shown) return `Not approved yet: the user should tap or enter ${shown} in their authenticator app. Call outlook_login with wait_seconds=90 again; that waits on the same push and sends no new one.`;
+  const pending = await p.evaluate(() => document.body.innerText).catch(() => '');
+  if (/push notification sent|we sent a push|sent a notification/i.test(pending)) return 'A push was sent but the page shows no number to match. The user should approve the sign-in prompt in their authenticator app; then call outlook_login with wait_seconds=90.';
   return `Stopped at ${p.url().slice(0, 100)} (${await p.title()}). Use browser_screenshot to see it.`;
 }));
 
